@@ -2781,7 +2781,9 @@ function isInternalCasseMovement(r){
   }
   return false;
 }
-function computeReportData(){
+function computeReportData(options){
+  options = options || {};
+  var excludeInternal = !!options.excludeInternal;
   var dal = document.getElementById('repDal').value;
   var al = document.getElementById('repAl').value;
   var destinazione = getDestinazioneReport();
@@ -2789,7 +2791,7 @@ function computeReportData(){
   var hasMap = Object.keys(mapPerc).length>0;
   var casseScope = cache.casse;
   var ricevutePeriodo = cache.ricevute.filter(function(r){ return (!dal || r.data>=dal) && (!al || r.data<=al); });
-  var ricevuteUsabili = ricevutePeriodo.filter(function(r){ return !isInternalCasseMovement(r); });
+  var ricevuteUsabili = excludeInternal ? ricevutePeriodo.filter(function(r){ return !isInternalCasseMovement(r); }) : ricevutePeriodo;
   var esclusi = ricevutePeriodo.length - ricevuteUsabili.length;
   var righe = casseScope.map(function(c){
     var entrate = 0, uscite = 0;
@@ -2810,7 +2812,7 @@ function computeReportData(){
     var quota = entrate * perc / 100;
     return { cassa_id:c.id, nome:c.nome, entrate:entrate, uscite:uscite, netto:netto, perc:perc, quota:quota };
   });
-  return { dal:dal, al:al, destinazione:destinazione, righe:righe, esclusiMovimentiInterni:esclusi };
+  return { dal:dal, al:al, destinazione:destinazione, righe:righe, esclusiMovimentiInterni:esclusi, excludeInternal:excludeInternal };
 }
 var lastReportData = null;
 function validateReportFilter(){
@@ -2824,13 +2826,12 @@ function renderReport(){
   updateReportActionsUI();
   var f = validateReportFilter();
   if(!f) return;
-  var data = computeReportData();
+  var data = computeReportData({ excludeInternal:false });
   lastReportData = data;
   var destLabel = data.destinazione==='cg' ? 'CG' : 'Campo';
   document.getElementById('reportPercHead').textContent = '% '+destLabel;
   document.getElementById('reportQuotaHead').textContent = 'Quota '+destLabel;
   var hint = 'La quota '+destLabel+' è calcolata sulle entrate del periodo selezionato (non sul netto).';
-  if(Number(data.esclusiMovimentiInterni||0)>0) hint += ' Esclusi '+data.esclusiMovimentiInterni+' movimenti inter-cassa per evitare dati falsati.';
   document.getElementById('reportHint').textContent = hint;
   var body = document.getElementById('reportBody');
   var pg = paginateArray('report', data.righe);
@@ -3374,13 +3375,13 @@ function buildDeckHtml(data){
 function renderDeckPreview(){
   var f = validateReportFilter();
   if(!f){ document.getElementById('deckPreview').textContent = 'Imposta prima il periodo del report.'; return; }
-  var data = computeReportData();
+  var data = computeReportData({ excludeInternal:true });
   document.getElementById('deckPreview').innerHTML = buildDeckHtml(data);
 }
 function openDeckWindow(printNow){
   var f = validateReportFilter();
   if(!f){ showToast('Imposta prima il periodo del report.'); return; }
-  var data = computeReportData();
+  var data = computeReportData({ excludeInternal:true });
   var html = '<!doctype html><html><head><meta charset="utf-8"><title>Report Assemblea</title><style>body{font-family:Arial,sans-serif;margin:18px;color:#1F2A24}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.kpi{border:1px solid #ddd;border-radius:8px;padding:10px}.lbl{font-size:12px;color:#666}.val{font-size:22px;font-weight:700}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border:1px solid #ddd;padding:7px 8px}th{background:#f5f5f5;text-align:left}@media print{button{display:none}}</style></head><body>'+
     '<h2>Report assemblea delegati</h2><p>Periodo: '+fmtDate(data.dal||'')+' → '+fmtDate(data.al||'')+'</p>'+
     buildDeckHtml(data)+'<div style="margin-top:12px;"><button onclick="window.print()">Stampa</button></div></body></html>';
