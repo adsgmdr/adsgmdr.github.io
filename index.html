@@ -197,6 +197,22 @@
     <div class="field"><label>E-mail</label><input type="email" id="loginEmail" autocomplete="username"></div>
     <div class="field"><label>Password</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
     <button class="btn btn-primary" id="btnLogin" style="width:100%; justify-content:center;">Accedi</button>
+    <button class="btn" id="btnApriRegistrazione" style="width:100%; justify-content:center; margin-top:8px;">Crea nuova utenza</button>
+    <div id="registerBox" style="display:none; margin-top:10px; border-top:1px solid var(--rule); padding-top:10px;">
+      <div class="field"><label>Nome visualizzato</label><input type="text" id="regNome"></div>
+      <div class="field"><label>E-mail</label><input type="email" id="regEmail" autocomplete="username"></div>
+      <div class="field"><label>Password</label><input type="password" id="regPassword" autocomplete="new-password"></div>
+      <button class="btn btn-primary" id="btnRegistrati" style="width:100%; justify-content:center;">Registra account</button>
+      <p class="hint" style="margin-top:8px;">Dopo la registrazione, l'utenza va confermata da Admin o Tesoriere campo.</p>
+    </div>
+    <div id="activationBox" style="display:none; margin-top:10px; border-top:1px solid var(--rule); padding-top:10px;">
+      <div class="field"><label>Nome e cognome</label><input type="text" id="actNome"></div>
+      <div class="field"><label>Chiesa/organizzazione richiesta</label><input type="text" id="actChiesa"></div>
+      <div class="field"><label>Ruolo richiesto</label><select id="actRuolo"><option value="tesoriere_chiesa">Tesoriere chiesa</option><option value="revisore_ro">Revisore</option><option value="lettore_1_ro">Lettore 1</option><option value="lettore_2_ro">Lettore 2</option></select></div>
+      <div class="field"><label>Note (opzionale)</label><textarea id="actNote"></textarea></div>
+      <button class="btn btn-primary" id="btnInviaRichiesta" style="width:100%; justify-content:center;">Invia richiesta abilitazione</button>
+      <p class="hint" id="activationHint" style="margin-top:8px;"></p>
+    </div>
     <div class="login-error" id="loginError"></div>
   </div>
 </div>
@@ -504,6 +520,18 @@
               <div class="field"><label>Valuta</label><select id="setUiCurrency"><option value="EUR">Euro (€)</option><option value="USD">US Dollar ($)</option><option value="GBP">Pound (£)</option></select></div>
             </div>
             <button class="btn btn-primary" id="btnSalvaImpostazioni" style="margin-top:10px;">Salva impostazioni</button>
+            <div class="panel" id="panelAbilitazioniUtenti" style="margin-top:12px; display:none;">
+              <div class="panel-head"><h2>👤 Richieste abilitazione utenti</h2></div>
+              <div class="panel-body">
+                <p class="hint">Admin e tesoriere campo possono confermare e abilitare nuove utenze.</p>
+                <div class="table-wrap" style="margin-top:8px;">
+                  <table>
+                    <thead><tr><th>Data</th><th>Email</th><th>Nome</th><th>Chiesa richiesta</th><th>Ruolo</th><th>Assegna chiesa</th><th>Stato</th><th></th></tr></thead>
+                    <tbody id="abilitazioniBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
             <div class="panel" style="margin-top:12px;">
               <div class="panel-head"><h2>🔒 Blocco all'apertura</h2></div>
               <div class="panel-body">
@@ -800,6 +828,8 @@ var sb = window.supabase.createClient(window.ADSGMDR_CONFIG.supabaseUrl, window.
 
 var profile = null, profileRoles = [], activeChiesa = null, chieseDisponibili = [];
 var canWrite = false;
+var authPendingUser = null;
+var activationRequests = [];
 var cache = { casse:[], depositi:[], ricevute:[], anagrafiche:[], beni:[], budgetAnnuali:[], percentualiReport:[], archiviAnnuali:[] };
 var charts = {};
 var chartScriptLoaderPromise = null;
@@ -1309,14 +1339,87 @@ function showLogin(){
   document.getElementById('loginScreen').style.display='flex';
   document.getElementById('appShell').style.display='none';
 }
+function setLoginError(msg){
+  var errBox = document.getElementById('loginError');
+  errBox.style.display = msg ? 'block' : 'none';
+  errBox.textContent = msg || '';
+}
+function canApproveUsers(){ return hasRole('admin') || hasRole('tesoriere_campo'); }
+function renderActivationBox(req){
+  var box = document.getElementById('activationBox');
+  var hint = document.getElementById('activationHint');
+  if(!box || !hint) return;
+  if(!authPendingUser){ box.style.display='none'; return; }
+  box.style.display = 'block';
+  document.getElementById('actNome').value = (req && req.nome_visualizzato) || '';
+  document.getElementById('actChiesa').value = (req && req.chiesa_richiesta) || '';
+  document.getElementById('actRuolo').value = (req && req.ruolo_richiesto) || 'tesoriere_chiesa';
+  document.getElementById('actNote').value = (req && req.note_richiesta) || '';
+  if(req && req.stato==='pending') hint.textContent = 'Richiesta già inviata: in attesa di conferma.';
+  else if(req && req.stato==='approved') hint.textContent = 'Richiesta approvata. Esci e rientra per iniziare.';
+  else if(req && req.stato==='rejected') hint.textContent = 'Richiesta rifiutata. Puoi aggiornarla e inviarla di nuovo.';
+  else hint.textContent = 'Invia la richiesta: Admin o Tesoriere campo abiliteranno l\'utenza.';
+}
+async function loadMyActivationRequest(){
+  if(!authPendingUser) return null;
+  var { data, error } = await sb.from('richieste_abilitazione').select('*').eq('auth_user_id', authPendingUser.id).maybeSingle();
+  if(error) return null;
+  return data || null;
+}
 document.getElementById('btnLogin').addEventListener('click', async function(){
   var email = document.getElementById('loginEmail').value.trim();
   var password = document.getElementById('loginPassword').value;
-  var errBox = document.getElementById('loginError');
-  errBox.style.display='none';
+  setLoginError('');
   var { error } = await sb.auth.signInWithPassword({ email:email, password:password });
-  if(error){ errBox.textContent = 'Accesso non riuscito: controlla e-mail e password.'; errBox.style.display='block'; return; }
+  if(error){ setLoginError('Accesso non riuscito: controlla e-mail e password.'); return; }
   await afterLogin();
+});
+document.getElementById('btnApriRegistrazione').addEventListener('click', function(){
+  var box = document.getElementById('registerBox');
+  box.style.display = box.style.display==='none' ? 'block' : 'none';
+});
+document.getElementById('btnRegistrati').addEventListener('click', async function(){
+  var nome = document.getElementById('regNome').value.trim();
+  var email = document.getElementById('regEmail').value.trim();
+  var password = document.getElementById('regPassword').value;
+  if(!email || !password){ setLoginError('Inserisci e-mail e password per registrarti.'); return; }
+  if(password.length<6){ setLoginError('La password deve avere almeno 6 caratteri.'); return; }
+  setLoginError('');
+  var { data, error } = await sb.auth.signUp({ email:email, password:password, options:{ data:{ nome_visualizzato:nome||email } } });
+  if(error){ setLoginError('Registrazione non riuscita: '+(error.message||'errore')); return; }
+  if(data && data.session && data.user){
+    authPendingUser = data.user;
+    renderActivationBox(null);
+    setLoginError('Account creato. Ora invia la richiesta di abilitazione.');
+    return;
+  }
+  setLoginError('Account creato. Controlla la mail per confermare e poi accedi per inviare la richiesta di abilitazione.');
+});
+document.getElementById('btnInviaRichiesta').addEventListener('click', async function(){
+  if(!authPendingUser){ setLoginError('Accedi prima con l\'account da abilitare.'); return; }
+  var nome = document.getElementById('actNome').value.trim();
+  var chiesaRichiesta = document.getElementById('actChiesa').value.trim();
+  var ruolo = document.getElementById('actRuolo').value || 'tesoriere_chiesa';
+  var note = document.getElementById('actNote').value.trim();
+  if(!nome){ showToast('Inserisci il nome.'); return; }
+  if(!chiesaRichiesta){ showToast('Inserisci la chiesa richiesta.'); return; }
+  var payload = {
+    auth_user_id: authPendingUser.id,
+    email: authPendingUser.email || document.getElementById('loginEmail').value.trim(),
+    nome_visualizzato: nome,
+    chiesa_richiesta: chiesaRichiesta,
+    ruolo_richiesto: ruolo,
+    note_richiesta: note,
+    stato: 'pending',
+    aggiornato_il: new Date().toISOString()
+  };
+  var { error } = await sb.from('richieste_abilitazione').upsert(payload, { onConflict:'auth_user_id' });
+  if(error){
+    setLoginError('Impossibile inviare richiesta: verifica script DB richieste_abilitazione.');
+    return;
+  }
+  renderActivationBox(payload);
+  showToast('Richiesta inviata: attendi conferma da Admin o Tesoriere campo.');
 });
 document.getElementById('btnLogout').addEventListener('click', async function(){
   if(realtimeChannel) sb.removeChannel(realtimeChannel);
@@ -1366,10 +1469,15 @@ async function afterLogin(){
   if(!user){ showLogin(); return; }
   var { data: prof, error } = await sb.from('utenti_profilo').select('*').eq('id', user.id).single();
   if(error || !prof){
-    showToast('Il tuo utente non ha ancora un profilo assegnato. Contatta l\'amministratore.');
+    authPendingUser = user;
+    var req = await loadMyActivationRequest();
+    renderActivationBox(req);
+    showToast('Utente creato ma non ancora abilitato. Invia/attendi conferma richiesta.');
     showLogin();
     return;
   }
+  authPendingUser = null;
+  document.getElementById('activationBox').style.display = 'none';
   profile = prof;
   document.getElementById('userLabel').textContent = prof.nome_visualizzato || user.email;
   document.getElementById('loginScreen').style.display='none';
@@ -3760,6 +3868,70 @@ document.getElementById('btnEliminaBene').addEventListener('click', async functi
 });
 
 /* ================= IMPOSTAZIONI ================= */
+async function loadActivationRequests(){
+  if(!canApproveUsers()){ activationRequests = []; renderActivationRequestsPanel(); return; }
+  var { data, error } = await sb.from('richieste_abilitazione').select('*').order('creato_il', { ascending:false });
+  if(error){ activationRequests = []; renderActivationRequestsPanel('Tabella richieste_abilitazione non disponibile.'); return; }
+  activationRequests = data || [];
+  renderActivationRequestsPanel();
+}
+function renderActivationRequestsPanel(errMsg){
+  var panel = document.getElementById('panelAbilitazioniUtenti');
+  var body = document.getElementById('abilitazioniBody');
+  if(!panel || !body) return;
+  if(!canApproveUsers()){ panel.style.display='none'; return; }
+  panel.style.display='block';
+  if(errMsg){ body.innerHTML = '<tr class="empty-row"><td colspan="8">'+esc(errMsg)+'</td></tr>'; return; }
+  if(!activationRequests.length){ body.innerHTML = '<tr class="empty-row"><td colspan="8">Nessuna richiesta.</td></tr>'; return; }
+  var chiesaOpts = '<option value="">— seleziona —</option>' + (chieseDisponibili||[]).map(function(c){ return '<option value="'+c.id+'">'+esc(c.nome)+'</option>'; }).join('');
+  body.innerHTML = activationRequests.map(function(r){
+    var st = r.stato || 'pending';
+    var role = r.ruolo_richiesto || 'tesoriere_chiesa';
+    var roleOpts = [
+      ['tesoriere_chiesa','Tesoriere chiesa'],
+      ['revisore_ro','Revisore'],
+      ['lettore_1_ro','Lettore 1'],
+      ['lettore_2_ro','Lettore 2']
+    ].map(function(x){ return '<option value="'+x[0]+'"'+(x[0]===role?' selected':'')+'>'+x[1]+'</option>'; }).join('');
+    var rowDisabled = st==='approved' || st==='rejected' ? ' disabled' : '';
+    return '<tr>'+
+      '<td>'+(r.creato_il ? new Date(r.creato_il).toLocaleDateString('it-IT') : '—')+'</td>'+
+      '<td>'+esc(r.email||'')+'</td>'+
+      '<td>'+esc(r.nome_visualizzato||'')+'</td>'+
+      '<td>'+esc(r.chiesa_richiesta||'')+'</td>'+
+      '<td><select data-abil-role="'+r.id+'"'+rowDisabled+'>'+roleOpts+'</select></td>'+
+      '<td><select data-abil-chiesa="'+r.id+'"'+rowDisabled+'>'+chiesaOpts+'</select></td>'+
+      '<td>'+esc(st)+'</td>'+
+      '<td class="row-actions"><button class="btn btn-sm" data-abil-ok="'+r.id+'"'+rowDisabled+'>Approva</button><button class="btn btn-sm btn-danger btn-ghost" data-abil-no="'+r.id+'"'+rowDisabled+'>Rifiuta</button></td>'+
+    '</tr>';
+  }).join('');
+
+  body.querySelectorAll('[data-abil-ok]').forEach(function(b){
+    b.addEventListener('click', async function(){
+      var id = b.getAttribute('data-abil-ok');
+      var req = activationRequests.find(function(x){ return String(x.id)===String(id); });
+      if(!req) return;
+      var role = (body.querySelector('[data-abil-role="'+id+'"]')||{}).value || 'tesoriere_chiesa';
+      var chiesaId = (body.querySelector('[data-abil-chiesa="'+id+'"]')||{}).value || '';
+      if(!chiesaId){ showToast('Seleziona la chiesa da assegnare.'); return; }
+      var profilePayload = { id:req.auth_user_id, chiesa_id:chiesaId, ruolo:role, nome_visualizzato:req.nome_visualizzato || req.email || 'Utente' };
+      var up = await sb.from('utenti_profilo').upsert(profilePayload, { onConflict:'id' });
+      if(up.error){ showToast('Impossibile abilitare utente: verifica policy DB profilo_insert/update.'); return; }
+      await sb.from('richieste_abilitazione').update({ stato:'approved', approvato_da: profile && profile.id || null, approvato_il:new Date().toISOString() }).eq('id', id);
+      await loadActivationRequests();
+      showToast('Utente abilitato con successo.');
+    });
+  });
+  body.querySelectorAll('[data-abil-no]').forEach(function(b){
+    b.addEventListener('click', async function(){
+      var id = b.getAttribute('data-abil-no');
+      await sb.from('richieste_abilitazione').update({ stato:'rejected', approvato_da: profile && profile.id || null, approvato_il:new Date().toISOString() }).eq('id', id);
+      await loadActivationRequests();
+      showToast('Richiesta rifiutata.');
+    });
+  });
+}
+
 function renderImpostazioni(){
   var c = activeChiesa;
   document.getElementById('setNomeCampo').value = c.nome||'';
@@ -3772,6 +3944,7 @@ function renderImpostazioni(){
   loadBrandingAssets();
   applyUiSettings();
   readLockSettings();
+  loadActivationRequests();
 }
 document.getElementById('btnSalvaImpostazioni').addEventListener('click', async function(){
   if(!canWrite){ showToast('Sola lettura'); return; }
