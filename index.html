@@ -194,15 +194,19 @@
   <div class="login-card">
     <div class="mark">adsgmdr</div>
     <div class="sub">Accedi alla tesoreria della tua chiesa</div>
-    <div class="field"><label>E-mail</label><input type="email" id="loginEmail" autocomplete="username"></div>
-    <div class="field"><label>Password</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
-    <button class="btn btn-primary" id="btnLogin" style="width:100%; justify-content:center;">Accedi</button>
-    <button class="btn" id="btnApriRegistrazione" style="width:100%; justify-content:center; margin-top:8px;">Crea nuova utenza</button>
+    <div id="loginAccessBox">
+      <div class="field"><label>E-mail</label><input type="email" id="loginEmail" autocomplete="username"></div>
+      <div class="field"><label>Password</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
+      <button class="btn btn-primary" id="btnLogin" style="width:100%; justify-content:center;">Accedi</button>
+      <button class="btn" id="btnApriRegistrazione" style="width:100%; justify-content:center; margin-top:8px;">Crea nuova utenza</button>
+    </div>
     <div id="registerBox" style="display:none; margin-top:10px; border-top:1px solid var(--rule); padding-top:10px;">
       <div class="field"><label>Nome visualizzato</label><input type="text" id="regNome"></div>
       <div class="field"><label>E-mail</label><input type="email" id="regEmail" autocomplete="username"></div>
       <div class="field"><label>Password</label><input type="password" id="regPassword" autocomplete="new-password"></div>
       <button class="btn btn-primary" id="btnRegistrati" style="width:100%; justify-content:center;">Registra account</button>
+      <button class="btn" id="btnResendConfirm" style="width:100%; justify-content:center; margin-top:8px; display:none;">Invia di nuovo email di conferma</button>
+      <button class="btn" id="btnTornaLogin" style="width:100%; justify-content:center; margin-top:8px;">Torna al login</button>
       <p class="hint" style="margin-top:8px;">Dopo la registrazione, l'utenza va confermata da Admin o Tesoriere campo.</p>
     </div>
     <div id="activationBox" style="display:none; margin-top:10px; border-top:1px solid var(--rule); padding-top:10px;">
@@ -1338,11 +1342,20 @@ async function initAuth(){
 function showLogin(){
   document.getElementById('loginScreen').style.display='flex';
   document.getElementById('appShell').style.display='none';
+  showRegisterView(false);
 }
 function setLoginError(msg){
   var errBox = document.getElementById('loginError');
   errBox.style.display = msg ? 'block' : 'none';
   errBox.textContent = msg || '';
+}
+function showRegisterView(on){
+  var loginBox = document.getElementById('loginAccessBox');
+  var regBox = document.getElementById('registerBox');
+  if(loginBox) loginBox.style.display = on ? 'none' : 'block';
+  if(regBox) regBox.style.display = on ? 'block' : 'none';
+  var resend = document.getElementById('btnResendConfirm');
+  if(resend && !on) resend.style.display = 'none';
 }
 function canApproveUsers(){ return hasRole('admin') || hasRole('tesoriere_campo'); }
 function renderActivationBox(req){
@@ -1375,8 +1388,12 @@ document.getElementById('btnLogin').addEventListener('click', async function(){
   await afterLogin();
 });
 document.getElementById('btnApriRegistrazione').addEventListener('click', function(){
-  var box = document.getElementById('registerBox');
-  box.style.display = box.style.display==='none' ? 'block' : 'none';
+  setLoginError('');
+  showRegisterView(true);
+});
+document.getElementById('btnTornaLogin').addEventListener('click', function(){
+  setLoginError('');
+  showRegisterView(false);
 });
 document.getElementById('btnRegistrati').addEventListener('click', async function(){
   var nome = document.getElementById('regNome').value.trim();
@@ -1387,13 +1404,31 @@ document.getElementById('btnRegistrati').addEventListener('click', async functio
   setLoginError('');
   var { data, error } = await sb.auth.signUp({ email:email, password:password, options:{ data:{ nome_visualizzato:nome||email } } });
   if(error){ setLoginError('Registrazione non riuscita: '+(error.message||'errore')); return; }
+
+  var existingUser = !!(data && data.user && Array.isArray(data.user.identities) && data.user.identities.length===0);
+  if(existingUser){
+    setLoginError('Questa e-mail è già registrata. Usa il login o il recupero password.');
+    document.getElementById('loginEmail').value = email;
+    showRegisterView(false);
+    return;
+  }
+
   if(data && data.session && data.user){
     authPendingUser = data.user;
     renderActivationBox(null);
     setLoginError('Account creato. Ora invia la richiesta di abilitazione.');
     return;
   }
-  setLoginError('Account creato. Controlla la mail per confermare e poi accedi per inviare la richiesta di abilitazione.');
+  var resend = document.getElementById('btnResendConfirm');
+  if(resend) resend.style.display = 'inline-flex';
+  setLoginError('Account creato. Controlla la mail (anche spam) per confermare; poi accedi e invia la richiesta di abilitazione.');
+});
+document.getElementById('btnResendConfirm').addEventListener('click', async function(){
+  var email = document.getElementById('regEmail').value.trim();
+  if(!email){ setLoginError('Inserisci l\'e-mail usata in registrazione.'); return; }
+  var { error } = await sb.auth.resend({ type:'signup', email:email });
+  if(error){ setLoginError('Invio conferma non riuscito: '+(error.message||'errore')); return; }
+  setLoginError('Email di conferma inviata di nuovo. Controlla anche la cartella spam.');
 });
 document.getElementById('btnInviaRichiesta').addEventListener('click', async function(){
   if(!authPendingUser){ setLoginError('Accedi prima con l\'account da abilitare.'); return; }
