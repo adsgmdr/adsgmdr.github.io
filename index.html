@@ -653,6 +653,8 @@
     <div class="field"><label>Allegati (scanner/foto/PDF)</label><input type="file" id="rAllegati" accept="image/*,application/pdf" multiple><p class="hint">Se sei offline, gli allegati vengono messi in coda e caricati appena torni online.</p></div>
     <div class="action-row" style="margin-top:8px;"><button class="btn btn-sm" type="button" id="btnScattaFoto">📷 Scatta foto documento</button><input type="file" id="rAllegatiCamera" accept="image/*" capture="environment" style="display:none"></div>
     <div class="field"><label>Note</label><textarea id="rNote"></textarea></div>
+    <div class="field" id="rMotivoWrap" style="display:none;"><label>Motivo modifica (obbligatorio)</label><textarea id="rMotivoModifica" placeholder="Spiega brevemente cosa stai correggendo"></textarea></div>
+    <div class="hint" id="rAggiornatoWrap" style="display:none; margin-top:6px;">Ultima modifica: <span id="rAggiornatoVal">—</span></div>
   </div>
   <div class="modal-foot">
     <button class="btn" id="btnStampaRicevuta" style="margin-right:auto; display:none;">🖨️ Stampa</button>
@@ -2203,9 +2205,22 @@ function canViewRicevutaReadonly(){
   if(hasRole('presidente_campo_ro')) return true;
   return hasRole('revisore_ro') || hasRole('lettore_1_ro') || hasRole('lettore_2_ro') || hasRole('lettore_campo_ro_anon') || hasRole('tesoriere_chiesa');
 }
+function isLocalTreasurerWriteContext(){
+  return hasRole('tesoriere_chiesa') && !hasRole('admin') && !isCampo();
+}
+function canDeleteRicevuta(){
+  return hasRole('admin') || hasRole('tesoriere_campo');
+}
+function canEditRicevutaInCurrentContext(dataIso){
+  if(!canWrite) return false;
+  if(hasRole('admin') || isCampo()) return true;
+  if(isLocalTreasurerWriteContext()) return isCurrentMonth(dataIso);
+  return true;
+}
 function ricevutaActionsHtml(id){
   if(canWrite){
-    return '<button class="btn btn-sm" data-print-ricevuta="'+id+'">Stampa</button><button class="btn btn-sm" data-open-ricevuta="'+id+'">Modifica</button><button class="btn btn-sm btn-danger btn-ghost" data-del-ricevuta="'+id+'">Cancella</button>';
+    var delBtn = canDeleteRicevuta() ? '<button class="btn btn-sm btn-danger btn-ghost" data-del-ricevuta="'+id+'">Cancella</button>' : '';
+    return '<button class="btn btn-sm" data-print-ricevuta="'+id+'">Stampa</button><button class="btn btn-sm" data-open-ricevuta="'+id+'">Modifica</button>'+delBtn;
   }
   if(canViewRicevutaReadonly()) return '<button class="btn btn-sm" disabled>Stampa</button><button class="btn btn-sm" data-open-ricevuta="'+id+'">Apri</button>';
   return '<button class="btn btn-sm" disabled>Stampa</button><button class="btn btn-sm" disabled>Apri</button>';
@@ -2376,7 +2391,7 @@ function bindRicevutaRowActions(container){
   });
   container.querySelectorAll('[data-del-ricevuta]').forEach(function(b){
     b.addEventListener('click', async function(){
-      if(!canWrite){ showToast('Sola lettura: non puoi eliminare in questa chiesa.'); return; }
+      if(!canDeleteRicevuta()){ showToast('Eliminazione riservata a Tesoriere nazionale o Admin.'); return; }
       await eliminaRicevutaById(b.getAttribute('data-del-ricevuta'));
     });
   });
@@ -2461,7 +2476,7 @@ function addRigaRow(desc, importo, cassaId, tipoRiga, forceBlank){
 }
 function setRicevutaReadOnly(readOnly){
   var ro = !!readOnly;
-  ['rData','rNome','rDeposito','rAllegati','rAllegatiCamera','rNote'].forEach(function(id){
+  ['rData','rNome','rDeposito','rAllegati','rAllegatiCamera','rNote','rMotivoModifica'].forEach(function(id){
     var el = document.getElementById(id);
     if(el) el.disabled = ro;
   });
@@ -2501,6 +2516,10 @@ function resetFormRicevuta(tipo){
   document.getElementById('rNome').value = '';
   document.getElementById('rDeposito').value = '';
   document.getElementById('rNote').value = '';
+  document.getElementById('rMotivoModifica').value = '';
+  document.getElementById('rMotivoWrap').style.display = 'none';
+  document.getElementById('rAggiornatoWrap').style.display = 'none';
+  document.getElementById('rAggiornatoVal').textContent = '—';
   document.getElementById('rAllegati').value = '';
   document.getElementById('righeList').innerHTML='';
   addRigaRow('', '', '', tipo || 'entrata', true);
@@ -2543,11 +2562,12 @@ function apriModaleRicevuta(tipo, existing){
   if(!existing && !canWrite){ showToast('Sola lettura: puoi solo consultare le ricevute esistenti.'); return; }
   if(existing && !canWrite && !canViewRicevutaReadonly()){ showToast('Non autorizzato ad aprire questa ricevuta.'); return; }
   resetFormRicevuta(tipo);
-  var readOnlyView = !!(existing && !canWrite);
+  var editBlockedByMonth = !!(existing && canWrite && !canEditRicevutaInCurrentContext(existing.data));
+  var readOnlyView = !!(existing && (!canWrite || editBlockedByMonth));
   document.getElementById('ricevutaTipo').value = tipo;
   document.getElementById('ricevutaTitolo').textContent = existing ? ('Ricevuta '+existing.numero+(readOnlyView?' · sola lettura':'')) : (tipo==='entrata'?'Nuova entrata':'Nuova uscita');
   document.getElementById('rNomeLabel').textContent = tipo==='entrata' ? 'Contribuente' : 'Fornitore';
-  document.getElementById('btnEliminaRicevuta').style.display = (canWrite && existing) ? 'inline-flex' : 'none';
+  document.getElementById('btnEliminaRicevuta').style.display = (canDeleteRicevuta() && existing && !editBlockedByMonth) ? 'inline-flex' : 'none';
   document.getElementById('btnStampaRicevuta').style.display = (canWrite && existing) ? 'inline-flex' : 'none';
   if(existing){
     document.getElementById('righeList').innerHTML='';
@@ -2564,7 +2584,16 @@ function apriModaleRicevuta(tipo, existing){
       var tipoRiga = impRaw>=0 ? existing.tipo : oppositeTipo(existing.tipo);
       addRigaRow(rg.descrizione, Math.abs(impRaw), rg.cassa_id || existing.cassa_id || '', tipoRiga);
     });
+    var needsReason = isLocalTreasurerWriteContext() && !readOnlyView;
+    document.getElementById('rMotivoWrap').style.display = needsReason ? 'block' : 'none';
+    document.getElementById('rMotivoModifica').value = '';
+    var upd = existing.aggiornato_il || existing.updated_at || null;
+    if(upd){
+      document.getElementById('rAggiornatoVal').textContent = new Date(upd).toLocaleString('it-IT');
+      document.getElementById('rAggiornatoWrap').style.display = 'block';
+    }
   }
+  if(editBlockedByMonth) showToast('Per il tesoriere locale la modifica è consentita solo sulle ricevute del mese corrente.');
   ricalcolaTotale();
   setRicevutaReadOnly(readOnlyView);
   openModal('modalRicevuta');
@@ -2651,6 +2680,15 @@ async function ensureAnagrafica(nome, tipoSuggerito){
 
 async function eliminaRicevutaById(id){
   if(!id) return;
+  if(!canDeleteRicevuta()){
+    showToast('Eliminazione riservata a Tesoriere nazionale o Admin.');
+    return;
+  }
+  var ex = cache.ricevute.find(function(r){ return String(r.id)===String(id); });
+  if(ex && !canEditRicevutaInCurrentContext(ex.data)){
+    showToast('Puoi eliminare solo ricevute del mese corrente.');
+    return;
+  }
   if(!confirm('Eliminare questa ricevuta? Non si può annullare.')) return;
   if(String(id).indexOf('offline:')===0){
     var localId = String(id).replace('offline:','');
@@ -2672,10 +2710,33 @@ document.getElementById('btnConfermaRicevuta').addEventListener('click', async f
   if(!canWrite){ showToast('Sola lettura: non puoi modificare questa chiesa.'); return; }
   var tipo = (document.getElementById('ricevutaTipo').value||'').trim().toLowerCase();
   var id = document.getElementById('ricevutaId').value;
+  var existingRicevuta = id ? cache.ricevute.find(function(r){ return String(r.id)===String(id); }) : null;
   var nome = document.getElementById('rNome').value.trim();
   var data = document.getElementById('rData').value || todayISO();
   var depositoId = document.getElementById('rDeposito').value || null;
   var note = document.getElementById('rNote').value;
+  if(id){
+    var dataBase = (existingRicevuta && existingRicevuta.data) ? existingRicevuta.data : data;
+    if(!canEditRicevutaInCurrentContext(dataBase)){
+      showToast('Per il tesoriere locale la modifica è consentita solo nel mese corrente.');
+      return;
+    }
+    if(isLocalTreasurerWriteContext()){
+      if(!isCurrentMonth(data)){
+        showToast('La data della ricevuta deve restare nel mese corrente.');
+        return;
+      }
+      var motivoModifica = document.getElementById('rMotivoModifica').value.trim();
+      if(!motivoModifica){
+        showToast('Inserisci il motivo della modifica.');
+        return;
+      }
+      var autore = (profile && (profile.nome_visualizzato || profile.email)) || '';
+      var dataOra = new Date().toLocaleString('it-IT');
+      var auditLine = '[MODIFICA ' + dataOra + (autore ? ' · ' + autore : '') + '] ' + motivoModifica;
+      note = (note ? note.trim() + '\n' : '') + auditLine;
+    }
+  }
   var allegatiInput = document.getElementById('rAllegati');
   var allegatiFiles = Array.from((allegatiInput && allegatiInput.files) ? allegatiInput.files : []);
   if(!nome){ showToast('Inserisci un nome'); return; }
@@ -2828,7 +2889,7 @@ document.getElementById('btnConfermaRicevuta').addEventListener('click', async f
 });
 document.getElementById('btnEliminaRicevuta').addEventListener('click', async function(){
   var id = document.getElementById('ricevutaId').value;
-  if(!canWrite){ showToast('Sola lettura: non puoi eliminare in questa chiesa.'); return; }
+  if(!canDeleteRicevuta()){ showToast('Eliminazione riservata a Tesoriere nazionale o Admin.'); return; }
   await eliminaRicevutaById(id);
 });
 
