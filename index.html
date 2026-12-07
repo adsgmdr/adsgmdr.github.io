@@ -198,6 +198,7 @@
       <div class="field"><label>E-mail</label><input type="email" id="loginEmail" autocomplete="username"></div>
       <div class="field"><label>Password</label><input type="password" id="loginPassword" autocomplete="current-password"></div>
       <button class="btn btn-primary" id="btnLogin" style="width:100%; justify-content:center;">Accedi</button>
+      <button class="btn" id="btnResetPassword" style="width:100%; justify-content:center; margin-top:8px;">Recupera password</button>
       <button class="btn" id="btnApriRegistrazione" style="width:100%; justify-content:center; margin-top:8px;">Crea nuova utenza</button>
     </div>
     <div id="registerBox" style="display:none; margin-top:10px; border-top:1px solid var(--rule); padding-top:10px;">
@@ -217,6 +218,7 @@
       <button class="btn btn-primary" id="btnInviaRichiesta" style="width:100%; justify-content:center;">Invia richiesta abilitazione</button>
       <p class="hint" id="activationHint" style="margin-top:8px;"></p>
     </div>
+    <div class="hint" id="authStateHint" style="margin-top:10px; display:none;"></div>
     <div class="login-error" id="loginError"></div>
   </div>
 </div>
@@ -1349,6 +1351,16 @@ function setLoginError(msg){
   errBox.style.display = msg ? 'block' : 'none';
   errBox.textContent = msg || '';
 }
+function setAuthStateHint(msg, tone){
+  var el = document.getElementById('authStateHint');
+  if(!el) return;
+  el.style.display = msg ? 'block' : 'none';
+  el.textContent = msg || '';
+  if(tone==='ok') el.style.color = 'var(--green)';
+  else if(tone==='warn') el.style.color = 'var(--gold)';
+  else if(tone==='err') el.style.color = 'var(--red)';
+  else el.style.color = 'var(--ink-soft)';
+}
 function showRegisterView(on){
   var loginBox = document.getElementById('loginAccessBox');
   var regBox = document.getElementById('registerBox');
@@ -1387,12 +1399,24 @@ document.getElementById('btnLogin').addEventListener('click', async function(){
   if(error){ setLoginError('Accesso non riuscito: controlla e-mail e password.'); return; }
   await afterLogin();
 });
+document.getElementById('btnResetPassword').addEventListener('click', async function(){
+  var email = document.getElementById('loginEmail').value.trim() || document.getElementById('regEmail').value.trim();
+  if(!email){ setLoginError('Inserisci prima la tua e-mail.'); return; }
+  setLoginError('');
+  var redirectTo = window.location.origin + window.location.pathname;
+  var { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo:redirectTo });
+  if(error){ setLoginError('Recupero password non riuscito: '+(error.message||'errore')); return; }
+  setAuthStateHint('Email di recupero inviata. Controlla la casella e anche spam.', 'warn');
+  showToast('Link di recupero inviato via e-mail.');
+});
 document.getElementById('btnApriRegistrazione').addEventListener('click', function(){
   setLoginError('');
+  setAuthStateHint('');
   showRegisterView(true);
 });
 document.getElementById('btnTornaLogin').addEventListener('click', function(){
   setLoginError('');
+  setAuthStateHint('');
   showRegisterView(false);
 });
 document.getElementById('btnRegistrati').addEventListener('click', async function(){
@@ -1408,6 +1432,7 @@ document.getElementById('btnRegistrati').addEventListener('click', async functio
   var existingUser = !!(data && data.user && Array.isArray(data.user.identities) && data.user.identities.length===0);
   if(existingUser){
     setLoginError('Questa e-mail è già registrata. Usa il login o il recupero password.');
+    setAuthStateHint('Account già registrato: usa il login con quella e-mail.', 'warn');
     document.getElementById('loginEmail').value = email;
     showRegisterView(false);
     return;
@@ -1417,11 +1442,13 @@ document.getElementById('btnRegistrati').addEventListener('click', async functio
     authPendingUser = data.user;
     renderActivationBox(null);
     setLoginError('Account creato. Ora invia la richiesta di abilitazione.');
+    setAuthStateHint('Account creato: in attesa richiesta/approvazione.', 'warn');
     return;
   }
   var resend = document.getElementById('btnResendConfirm');
   if(resend) resend.style.display = 'inline-flex';
   setLoginError('Account creato. Controlla la mail (anche spam) per confermare; poi accedi e invia la richiesta di abilitazione.');
+  setAuthStateHint('Email di conferma inviata. Finché non confermi, non puoi entrare.', 'warn');
 });
 document.getElementById('btnResendConfirm').addEventListener('click', async function(){
   var email = document.getElementById('regEmail').value.trim();
@@ -1429,6 +1456,7 @@ document.getElementById('btnResendConfirm').addEventListener('click', async func
   var { error } = await sb.auth.resend({ type:'signup', email:email });
   if(error){ setLoginError('Invio conferma non riuscito: '+(error.message||'errore')); return; }
   setLoginError('Email di conferma inviata di nuovo. Controlla anche la cartella spam.');
+  setAuthStateHint('Email di conferma reinviata.', 'warn');
 });
 document.getElementById('btnInviaRichiesta').addEventListener('click', async function(){
   if(!authPendingUser){ setLoginError('Accedi prima con l\'account da abilitare.'); return; }
@@ -1507,11 +1535,16 @@ async function afterLogin(){
     authPendingUser = user;
     var req = await loadMyActivationRequest();
     renderActivationBox(req);
+    if(req && req.stato==='pending') setAuthStateHint('Account registrato, richiesta in attesa approvazione.', 'warn');
+    else if(req && req.stato==='approved') setAuthStateHint('Richiesta approvata: esci e rientra per completare.', 'ok');
+    else if(req && req.stato==='rejected') setAuthStateHint('Richiesta rifiutata: aggiorna e reinvia.', 'err');
+    else setAuthStateHint('Account registrato ma non abilitato. Invia la richiesta di abilitazione.', 'warn');
     showToast('Utente creato ma non ancora abilitato. Invia/attendi conferma richiesta.');
     showLogin();
     return;
   }
   authPendingUser = null;
+  setAuthStateHint('');
   document.getElementById('activationBox').style.display = 'none';
   profile = prof;
   document.getElementById('userLabel').textContent = prof.nome_visualizzato || user.email;
