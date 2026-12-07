@@ -3996,8 +3996,20 @@ function renderActivationRequestsPanel(errMsg){
       var chiesaId = (body.querySelector('[data-abil-chiesa="'+id+'"]')||{}).value || '';
       if(!chiesaId){ showToast('Seleziona la chiesa da assegnare.'); return; }
       var profilePayload = { id:req.auth_user_id, chiesa_id:chiesaId, ruolo:role, nome_visualizzato:req.nome_visualizzato || req.email || 'Utente' };
-      var up = await sb.from('utenti_profilo').upsert(profilePayload, { onConflict:'id' });
-      if(up.error){ showToast('Impossibile abilitare utente: verifica policy DB profilo_insert/update.'); return; }
+      var ins = await sb.from('utenti_profilo').insert(profilePayload);
+      if(ins.error){
+        var code = String(ins.error.code||'');
+        if(code==='23505'){
+          var upd = await sb.from('utenti_profilo').update({ chiesa_id:chiesaId, ruolo:role, nome_visualizzato: profilePayload.nome_visualizzato }).eq('id', req.auth_user_id);
+          if(upd.error){
+            showToast('Impossibile abilitare utente (update profilo): '+(upd.error.message||upd.error.details||'verifica policy DB profilo_update/ruolo_check'));
+            return;
+          }
+        }else{
+          showToast('Impossibile abilitare utente (insert profilo): '+(ins.error.message||ins.error.details||'verifica policy DB profilo_insert/ruolo_check'));
+          return;
+        }
+      }
       await sb.from('richieste_abilitazione').update({ stato:'approved', approvato_da: profile && profile.id || null, approvato_il:new Date().toISOString() }).eq('id', id);
       await loadActivationRequests();
       showToast('Utente abilitato con successo.');
