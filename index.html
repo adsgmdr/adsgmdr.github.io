@@ -1346,6 +1346,12 @@ function showLogin(){
   document.getElementById('appShell').style.display='none';
   showRegisterView(false);
 }
+function getAuthRedirectUrl(){
+  var cfg = window.ADSGMDR_CONFIG || {};
+  var forced = String(cfg.authRedirectUrl || cfg.appUrl || '').trim();
+  if(forced) return forced;
+  return window.location.origin + window.location.pathname;
+}
 function setLoginError(msg){
   var errBox = document.getElementById('loginError');
   errBox.style.display = msg ? 'block' : 'none';
@@ -1403,7 +1409,7 @@ document.getElementById('btnResetPassword').addEventListener('click', async func
   var email = document.getElementById('loginEmail').value.trim() || document.getElementById('regEmail').value.trim();
   if(!email){ setLoginError('Inserisci prima la tua e-mail.'); return; }
   setLoginError('');
-  var redirectTo = window.location.origin + window.location.pathname;
+  var redirectTo = getAuthRedirectUrl();
   var { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo:redirectTo });
   if(error){ setLoginError('Recupero password non riuscito: '+(error.message||'errore')); return; }
   setAuthStateHint('Email di recupero inviata. Controlla la casella e anche spam.', 'warn');
@@ -1426,7 +1432,14 @@ document.getElementById('btnRegistrati').addEventListener('click', async functio
   if(!email || !password){ setLoginError('Inserisci e-mail e password per registrarti.'); return; }
   if(password.length<6){ setLoginError('La password deve avere almeno 6 caratteri.'); return; }
   setLoginError('');
-  var { data, error } = await sb.auth.signUp({ email:email, password:password, options:{ data:{ nome_visualizzato:nome||email } } });
+  var { data, error } = await sb.auth.signUp({
+    email:email,
+    password:password,
+    options:{
+      data:{ nome_visualizzato:nome||email },
+      emailRedirectTo:getAuthRedirectUrl()
+    }
+  });
   if(error){ setLoginError('Registrazione non riuscita: '+(error.message||'errore')); return; }
 
   var existingUser = !!(data && data.user && Array.isArray(data.user.identities) && data.user.identities.length===0);
