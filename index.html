@@ -3000,12 +3000,18 @@ function getPercentualiEffettive(dest, refDateISO){
   return perCassa;
 }
 function normalizeReportText(s){ return String(s||'').toLowerCase().replace(/\s+/g,' ').trim(); }
+function hasInternalMovementKeyword(text){
+  var t = normalizeReportText(text);
+  if(!t) return false;
+  return /(moviment[oi]\s*(intern[oi])?\s*(tra|fra)?\s*cass[ea]|movimento\s+tra\s+le\s+casse|girocont[oi]?|trasferiment[oi]\s*(intern[oi])?\s*(tra|fra)?\s*cass[ea]|inter\s*cassa|passaggio\s+tra\s+casse|da\s+cassa\s+.+\s+a\s+cassa)/.test(t);
+}
 function isInternalCasseMovement(r){
   if(!r) return false;
   var note = normalizeReportText(r.note);
   var nome = normalizeReportText(r.nome);
   var text = note + ' ' + nome;
-  if(/\[(movimento[_\s-]*casse|giroconto|trasferimento[_\s-]*casse|inter[_\s-]*cassa)\]/.test(text)) return true;
+  var descRows = getRigheMovimento(r).map(function(x){ return x.descrizione||''; }).join(' ');
+  if(hasInternalMovementKeyword(text) || hasInternalMovementKeyword(descRows)) return true;
 
   var rows = getRigheMovimento(r).filter(function(x){ return !!x.cassa_id && Number(x.importo||0)!==0; });
   if(rows.length>=2){
@@ -3614,11 +3620,14 @@ function buildDeckHtml(data){
   var totEntr = data.righe.reduce(function(s,r){ return s+Number(r.entrate||0); },0);
   var totUsc = data.righe.reduce(function(s,r){ return s+Number(r.uscite||0); },0);
   var totNet = data.righe.reduce(function(s,r){ return s+Number(r.netto||0); },0);
+  var esclusiInfo = Number(data.esclusiMovimentiInterni||0)>0
+    ? '<div class="hint" style="margin-top:6px;">Movimenti interni esclusi dal report assemblea: <strong>'+String(Number(data.esclusiMovimentiInterni||0))+'</strong></div>'
+    : '';
   var rows = data.righe.map(function(r){
     return '<tr><td>'+esc(r.nome)+'</td><td style="text-align:right">'+fmtEUR(r.entrate)+'</td><td style="text-align:right">'+fmtEUR(r.uscite)+'</td><td style="text-align:right">'+fmtEUR(r.netto)+'</td></tr>';
   }).join('');
   return '<div style="display:grid;gap:12px;">'+
-    '<div class="panel"><div class="panel-body"><h3 style="margin:0 0 6px">Riepilogo periodo</h3><div class="stat-row"><div class="stat"><div class="label">Entrate</div><div class="value num">'+fmtEUR(totEntr)+'</div></div><div class="stat"><div class="label">Uscite</div><div class="value num">'+fmtEUR(totUsc)+'</div></div><div class="stat"><div class="label">Netto</div><div class="value num">'+fmtEUR(totNet)+'</div></div></div></div></div>'+
+    '<div class="panel"><div class="panel-body"><h3 style="margin:0 0 6px">Riepilogo periodo</h3><div class="stat-row"><div class="stat"><div class="label">Entrate</div><div class="value num">'+fmtEUR(totEntr)+'</div></div><div class="stat"><div class="label">Uscite</div><div class="value num">'+fmtEUR(totUsc)+'</div></div><div class="stat"><div class="label">Netto</div><div class="value num">'+fmtEUR(totNet)+'</div></div></div>'+esclusiInfo+'</div></div>'+
     '<div class="panel"><div class="panel-body"><h3 style="margin:0 0 6px">Dettaglio per cassa</h3><div class="table-wrap"><table><thead><tr><th>Cassa</th><th style="text-align:right">Entrate</th><th style="text-align:right">Uscite</th><th style="text-align:right">Netto</th></tr></thead><tbody>'+rows+'</tbody></table></div></div></div>'+
   '</div>';
 }
