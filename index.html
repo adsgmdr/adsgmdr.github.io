@@ -374,6 +374,9 @@
           <div id="ricevuteRicercaBox" class="panel" style="display:none; margin-top:12px;">
             <div class="panel-body">
               <h3 style="margin:0 0 8px;">Dettaglio ricerca (righe)</h3>
+              <div class="action-row" style="margin:0 0 8px; justify-content:flex-end;">
+                <button class="btn btn-sm" id="btnRicevuteRicercaXlsx">📊 Excel righe ricerca</button>
+              </div>
               <p class="hint" id="ricevuteRicercaHint" style="margin:0 0 8px;"></p>
               <div class="table-wrap" style="max-height:300px; overflow:auto;">
                 <table>
@@ -2250,22 +2253,7 @@ function matchesRicevutaFilters(r, f){
   return true;
 }
 
-function renderRicevuteRicercaDettaglio(filteredRicevute, f){
-  var box = document.getElementById('ricevuteRicercaBox');
-  var body = document.getElementById('ricevuteRicercaBody');
-  var hint = document.getElementById('ricevuteRicercaHint');
-  var tot = document.getElementById('ricevuteRicercaTotale');
-  if(!box || !body || !hint || !tot) return;
-
-  var hasFilters = !!(f.tipo || f.cassaId || f.dal || f.al || f.qNome || f.qDesc);
-  if(!hasFilters){
-    box.style.display = 'none';
-    body.innerHTML = '';
-    hint.textContent = '';
-    tot.textContent = '';
-    return;
-  }
-
+function getRicevuteRicercaRows(filteredRicevute, f){
   var rows = [];
   filteredRicevute.forEach(function(r){
     getRigheMovimento(r).forEach(function(x){
@@ -2284,8 +2272,31 @@ function renderRicevuteRicercaDettaglio(filteredRicevute, f){
       });
     });
   });
+  return rows;
+}
+
+function renderRicevuteRicercaDettaglio(filteredRicevute, f){
+  var box = document.getElementById('ricevuteRicercaBox');
+  var body = document.getElementById('ricevuteRicercaBody');
+  var hint = document.getElementById('ricevuteRicercaHint');
+  var tot = document.getElementById('ricevuteRicercaTotale');
+  var btnXlsx = document.getElementById('btnRicevuteRicercaXlsx');
+  if(!box || !body || !hint || !tot) return;
+
+  var hasFilters = !!(f.tipo || f.cassaId || f.dal || f.al || f.qNome || f.qDesc);
+  if(!hasFilters){
+    box.style.display = 'none';
+    body.innerHTML = '';
+    hint.textContent = '';
+    tot.textContent = '';
+    if(btnXlsx) btnXlsx.disabled = true;
+    return;
+  }
+
+  var rows = getRicevuteRicercaRows(filteredRicevute, f);
 
   box.style.display = 'block';
+  if(btnXlsx) btnXlsx.disabled = rows.length===0;
   if(!rows.length){
     body.innerHTML = '<tr class="empty-row"><td colspan="7">Nessuna riga trovata con i filtri impostati.</td></tr>';
     hint.textContent = 'La tabella mostra il dettaglio riga per riga in base ai filtri correnti.';
@@ -2429,12 +2440,31 @@ async function condividiElencoRicevute(){
   }
   saveFile('elenco-ricevute-'+todayISO()+'.csv', text, 'text/csv;charset=utf-8;');
 }
+function esportaRicevuteRicercaXlsx(){
+  if(typeof XLSX==='undefined' || !XLSX.utils){ showToast('Modulo Excel non disponibile.'); return; }
+  var f = getRicevuteFilters();
+  var hasFilters = !!(f.tipo || f.cassaId || f.dal || f.al || f.qNome || f.qDesc);
+  if(!hasFilters){ showToast('Imposta almeno un filtro per il dettaglio ricerca.'); return; }
+  var filtered = cache.ricevute.filter(function(r){ return matchesRicevutaFilters(r, f); });
+  var rows = getRicevuteRicercaRows(filtered, f);
+  if(!rows.length){ showToast('Nessuna riga da esportare.'); return; }
+
+  var wb = XLSX.utils.book_new();
+  var aoa = [['Numero','Data','Tipo','Nominativo','Descrizione riga','Cassa riga','Importo riga']].concat(rows.map(function(x){
+    return [x.numero||'', x.data||'', x.tipo||'', x.nome||'', x.descrizione||'', x.cassaNome||'', Number(x.importoAbs||0)];
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Dettaglio ricerca');
+  var out = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+  saveFile('ricevute-ricerca-righe-'+todayISO()+'.xlsx', new Blob([out], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+}
 var btnRicevuteStampa = document.getElementById('btnRicevuteStampa');
 if(btnRicevuteStampa) btnRicevuteStampa.addEventListener('click', stampaElencoRicevute);
 var btnRicevutePdf = document.getElementById('btnRicevutePdf');
 if(btnRicevutePdf) btnRicevutePdf.addEventListener('click', stampaElencoRicevute);
 var btnRicevuteCondividi = document.getElementById('btnRicevuteCondividi');
 if(btnRicevuteCondividi) btnRicevuteCondividi.addEventListener('click', condividiElencoRicevute);
+var btnRicevuteRicercaXlsx = document.getElementById('btnRicevuteRicercaXlsx');
+if(btnRicevuteRicercaXlsx) btnRicevuteRicercaXlsx.addEventListener('click', esportaRicevuteRicercaXlsx);
 
 ['filtEntrateCassa','filtEntrateDal','filtEntrateAl','filtEntrateNome'].forEach(function(id){ var el=document.getElementById(id); if(el){ el.addEventListener('input', renderEntrate); el.addEventListener('change', renderEntrate); } });
 ['filtUsciteCassa','filtUsciteDal','filtUsciteAl','filtUsciteNome'].forEach(function(id){ var el=document.getElementById(id); if(el){ el.addEventListener('input', renderUscite); el.addEventListener('change', renderUscite); } });
